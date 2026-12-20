@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Multi-Agent Code Reviewer</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8;
+          --accent:#38bdf8; --critical:#ef4444; --high:#f97316; --medium:#eab308;
+          --low:#38bdf8; --info:#94a3b8; --ok:#22c55e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:ui-sans-system,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+         background:var(--bg); color:var(--text); }
+  header { padding:24px 20px 8px; max-width:1100px; margin:0 auto; }
+  h1 { margin:0 0 6px; font-size:26px; }
+  header p { color:var(--muted); margin:0; }
+  main { max-width:1100px; margin:0 auto; padding:16px 20px 40px;
+         display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:820px){ main{grid-template-columns:1fr;} }
+  .card { background:var(--card); border:1px solid #334155; border-radius:12px; padding:16px; }
+  .card h2 { margin:0 0 12px; font-size:16px; }
+  textarea { width:100%; min-height:320px; background:#0b1220; color:#e2e8f0;
+             border:1px solid #334155; border-radius:8px; padding:12px;
+             font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:13px; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  select, button { font-size:14px; border-radius:8px; padding:9px 14px; }
+  select { background:#0b1220; color:var(--text); border:1px solid #334155; }
+  button { background:var(--accent); color:#082f49; border:0; font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:wait; }
+  .badge { font-size:12px; padding:3px 9px; border-radius:999px; background:#0b1220;
+           border:1px solid #334155; color:var(--muted); }
+  /* trace timeline */
+  .trace { list-style:none; margin:0; padding:0 0 0 18px; position:relative; }
+  .trace::before { content:""; position:absolute; left:5px; top:6px; bottom:6px;
+                   width:2px; background:#334155; }
+  .trace li { position:relative; padding:0 0 14px 14px; opacity:0; transform:translateY(4px);
+              transition:opacity .3s, transform .3s; }
+  .trace li.show { opacity:1; transform:none; }
+  .trace li::before { content:""; position:absolute; left:-17px; top:4px; width:10px; height:10px;
+                      border-radius:50%; background:var(--accent); }
+  .trace li.failed::before { background:var(--critical); }
+  .trace .node { font-weight:700; text-transform:capitalize; }
+  .trace .meta { color:var(--muted); font-size:12px; }
+  .trace .detail { color:var(--muted); font-size:13px; margin-top:2px; }
+  /* findings */
+  .finding { border-left:4px solid var(--info); background:#0b1220; border-radius:8px;
+             padding:10px 12px; margin-bottom:10px; }
+  .finding.critical{border-color:var(--critical)} .finding.high{border-color:var(--high)}
+  .finding.medium{border-color:var(--medium)} .finding.low{border-color:var(--low)}
+  .finding .title { font-weight:700; }
+  .finding .meta { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+  .finding p { margin:6px 0 0; font-size:13px; color:var(--muted); }
+  .score { font-size:34px; font-weight:800; }
+  .verdict { font-weight:700; }
+  .muted { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🤖 Multi-Agent Code Reviewer</h1>
+  <p>Planner → (Security ∥ Style) → Summariser. A hand-rolled, LangGraph-style
+     state machine with parallel agents, retries and a full execution trace.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>Code to review</h2>
+    <textarea id="code" spellcheck="false"></textarea>
+    <div class="row">
+      <select id="language">
+        <option value="python">Python</option>
+        <option value="javascript">JavaScript</option>
+        <option value="java">Java</option>
+        <option value="go">Go</option>
+      </select>
+      <button id="run">Run review</button>
+      <span class="badge" id="mode">mode: …</span>
+    </div>
+    <p class="muted">Try the sample (it has real bugs), then paste your own code.</p>
+  </section>
+
+  <section class="card">
+    <h2>Agent trace</h2>
+    <div id="result" class="muted">Run a review to see the agents work.</div>
+    <ul class="trace" id="trace"></ul>
+    <h2 style="margin-top:18px">Findings</h2>
+    <div id="findings" class="muted">—</div>
+  </section>
+</main>
+
+<script>
+const SAMPLE = `import os, hashlib
+
+API_KEY = "sk-live-1234567890abcdef"
+
+def get_user(user_id):
+    query = f"SELECT * FROM users WHERE id = {user_id}"
+    print("running", query)
+    return query
+
+def run_cmd(cmd):
+    os.system("ls " + cmd)
+
+def check(pw):
+    try:
+        return hashlib.md5(pw.encode()).hexdigest()
+    except:
+        return None
+`;
+document.getElementById('code').value = SAMPLE;
+
+fetch('/health').then(r => r.json()).then(h => {
+  document.getElementById('mode').textContent =
+    'mode: ' + h.mode + (h.model ? ' · ' + h.model : ' (free heuristic demo)');
+}).catch(() => {});
+
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+document.getElementById('run').addEventListener('click', async () => {
+  const btn = document.getElementById('run');
+  btn.disabled = true; btn.textContent = 'Agents working…';
+  const traceEl = document.getElementById('trace');
+  const findingsEl = document.getElementById('findings');
+  const resultEl = document.getElementById('result');
+  traceEl.innerHTML = ''; findingsEl.innerHTML = '—'; resultEl.textContent = 'Running…';
+  try {
+    const resp = await fetch('/review', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        code: document.getElementById('code').value,
+        language: document.getElementById('language').value,
+      }),
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+
+    resultEl.innerHTML =
+      `<span class="score">${data.score}</span> <span class="muted">/ 100 ·</span>
+       <span class="verdict">${esc(data.verdict.replaceAll('_',' '))}</span>
+       <div class="muted">${esc(data.summary)} (${data.duration_ms} ms, ${esc(data.mode)} mode)</div>`;
+
+    // Reveal trace events sequentially so the orchestration is visible.
+    data.trace.forEach((ev, i) => {
+      const li = document.createElement('li');
+      if (ev.status === 'failed') li.className = 'failed';
+      li.innerHTML = `<span class="node">${esc(ev.node)}</span>
+        <span class="meta">${esc(ev.status)} · ${ev.duration_ms} ms · ~${ev.tokens_estimate} tokens</span>
+        <div class="detail">${esc(ev.detail)}</div>`;
+      traceEl.appendChild(li);
+      setTimeout(() => li.classList.add('show'), 180 * i);
+    });
+
+    findingsEl.innerHTML = data.findings.length ? data.findings.map(f => `
+      <div class="finding ${esc(f.severity)}">
+        <div class="meta">${esc(f.severity)} · ${esc(f.agent)} · ${esc(f.category)}${f.line ? ' · line ' + f.line : ''}</div>
+        <div class="title">${esc(f.title)}</div>
+        <p>${esc(f.detail)}</p>
+        ${f.suggestion ? `<p>💡 ${esc(f.suggestion)}</p>` : ''}
+      </div>`).join('')
+      : '<span class="muted">No findings. Ship it. ✅</span>';
+  } catch (err) {
+    resultEl.textContent = 'Something went wrong: ' + err.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Run review';
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Render Blueprint — free tier, no credit card required.
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: multi-agent-code-reviewer
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Optional: set these in the Render dashboard to enable real LLM
+      # reviews. Leave unset and the free heuristic mock mode runs.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_BASE_URL
+        value: https://api.openai.com/v1
+      - key: MODEL
+        value: gpt-4o-mini
