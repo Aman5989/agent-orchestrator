@@ -123,4 +123,5 @@ point its `fetch('/review')` at your Render URL (add CORS middleware in
 - [ ] Streaming trace via Server-Sent Events (true live timeline)
 - [ ] Eval harness: labelled vulnerable/clean snippets, precision/recall per agent
 - [ ] Swap the hand-rolled graph for LangGraph + checkpointing
-- [ ] Per-user rate limiting + result caching by code hash
+- [x] Per-IP rate limiting (5 reviews/min) + 8k-char input cap to protect free LLM quotas
+- [ ] Result caching by code hash

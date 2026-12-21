@@ -75,6 +75,27 @@ def test_empty_code_rejected():
     assert client.post("/review", json={"code": ""}).status_code == 422
 
 
+def test_oversized_code_rejected():
+    resp = client.post("/review", json={"code": "x = 1\n" * 2000})
+    assert resp.status_code == 422
+
+
+def test_rate_limit_returns_429():
+    from app import main
+
+    main._review_hits.clear()
+    os.environ["REVIEW_RATE_LIMIT_PER_MIN"] = "2"
+    try:
+        assert client.post("/review", json={"code": CLEAN}).status_code == 200
+        assert client.post("/review", json={"code": CLEAN}).status_code == 200
+        resp = client.post("/review", json={"code": CLEAN})
+        assert resp.status_code == 429
+        assert int(resp.headers["Retry-After"]) >= 1
+    finally:
+        os.environ.pop("REVIEW_RATE_LIMIT_PER_MIN", None)
+        main._review_hits.clear()
+
+
 def test_orchestrator_directly():
     result = asyncio.run(run_review(CLEAN, "python", llm=LLMClient(api_key="")))
     assert result.verdict == "approve"

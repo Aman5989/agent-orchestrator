@@ -7,9 +7,11 @@ Docs:          http://localhost:8000/docs
 from __future__ import annotations
 
 import os
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -36,9 +38,35 @@ async def health() -> dict:
     }
 
 
+# In-memory per-IP sliding-window limiter: enough for a single-instance
+# free-tier demo to protect a shared free LLM quota from public abuse.
+_review_hits: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _enforce_rate_limit(http_request: Request) -> None:
+    limit = int(os.getenv("REVIEW_RATE_LIMIT_PER_MIN", "5"))
+    forwarded = http_request.headers.get("x-forwarded-for", "")
+    client_ip = forwarded.split(",")[0].strip() or (
+        http_request.client.host if http_request.client else "unknown"
+    )
+    now = time.monotonic()
+    hits = _review_hits[client_ip]
+    while hits and hits[0] <= now - 60:
+        hits.popleft()
+    if len(hits) >= limit:
+        retry_after = max(1, int(60 - (now - hits[0])) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded. Please retry shortly.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    hits.append(now)
+
+
 @app.post("/review", response_model=ReviewResponse)
-async def review(request: ReviewRequest) -> ReviewResponse:
+async def review(request: ReviewRequest, http_request: Request) -> ReviewResponse:
     """Run the full agent graph over a code snippet."""
+    _enforce_rate_limit(http_request)
     return await run_review(request.code, request.language)
 
 

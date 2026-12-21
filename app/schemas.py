@@ -54,7 +54,9 @@ class ReviewPlan(BaseModel):
 
 
 class ReviewRequest(BaseModel):
-    code: str = Field(..., min_length=1, max_length=50_000)
+    # 8k chars (~2k tokens) keeps the two parallel LLM calls inside
+    # free-tier tokens-per-minute quotas (e.g. Groq's 8K TPM).
+    code: str = Field(..., min_length=1, max_length=8_000)
     language: str = Field(default="python", max_length=30)
     filename: Optional[str] = Field(default=None, max_length=200)
 

@@ -14,6 +14,8 @@ services:
       - key: OPENAI_API_KEY
         sync: false
       - key: OPENAI_BASE_URL
-        value: https://api.openai.com/v1
+        value: https://api.groq.com/openai/v1
       - key: MODEL
-        value: gpt-4o-mini
+        value: openai/gpt-oss-120b
+      - key: REVIEW_RATE_LIMIT_PER_MIN
+        value: "5"
